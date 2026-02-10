@@ -1,0 +1,323 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+  ageVerified   Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts      Account[]
+  sessions      Session[]
+  memberships   Membership[]
+  bets          Bet[]
+  notifications Notification[]
+  chatMessages  ChatMessage[]
+  achievements  UserAchievement[]
+  ownedSeasons  Season[]        @relation("SeasonOwner")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Season {
+  id              String       @id @default(cuid())
+  name            String
+  ownerId         String
+  joinCode        String       @unique
+  status          SeasonStatus @default(CREATED)
+  currentWeek     Int          @default(0)
+  chaosLevel      Float        @default(0.5)
+  startingPoints  Int          @default(1000)
+  weeklyBonus     Int          @default(100)
+  maxStakePerBet  Int          @default(500)
+  maxBetsPerWeek  Int          @default(10)
+  playoffFormat   String       @default("STANDARD")
+  enabledMarkets  String[]     @default(["MONEYLINE", "SPREAD", "OVER_UNDER", "TEAM_TOTAL", "FIRST_TO_10"])
+  seed            String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  owner           User         @relation("SeasonOwner", fields: [ownerId], references: [id])
+  memberships     Membership[]
+  teamStats       TeamSeasonStats[]
+  games           ScheduleGame[]
+  bets            Bet[]
+  leaderboards    LeaderboardSnapshot[]
+  chatMessages    ChatMessage[]
+  invites         Invite[]
+  timelineEvents  TimelineEvent[]
+}
+
+enum SeasonStatus {
+  CREATED
+  IN_PROGRESS
+  PLAYOFFS
+  SUPER_BOWL
+  COMPLETED
+}
+
+model Membership {
+  id            String         @id @default(cuid())
+  userId        String
+  seasonId      String
+  role          MemberRole     @default(MEMBER)
+  pointsBalance Int            @default(1000)
+  joinedAt      DateTime       @default(now())
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  season        Season         @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, seasonId])
+}
+
+enum MemberRole {
+  OWNER
+  CO_OWNER
+  MEMBER
+}
+
+model Team {
+  id         String   @id @default(cuid())
+  name       String
+  abbrev     String   @unique
+  conference String
+  division   String
+  logoUrl    String?
+  stadium    String?
+  dome       Boolean  @default(false)
+
+  homeGames  ScheduleGame[]  @relation("HomeTeam")
+  awayGames  ScheduleGame[]  @relation("AwayTeam")
+  seasonStats TeamSeasonStats[]
+  gameWins   GameResult[]    @relation("WinnerTeam")
+}
+
+model TeamSeasonStats {
+  id               String  @id @default(cuid())
+  seasonId         String
+  teamId           String
+  offenseRating    Float   @default(50)
+  defenseRating    Float   @default(50)
+  pace             Float   @default(50)
+  turnoverRate     Float   @default(0.05)
+  injuryResilience Float   @default(0.8)
+  specialTeams     Float   @default(50)
+  wins             Int     @default(0)
+  losses           Int     @default(0)
+  ties             Int     @default(0)
+  pointsFor        Int     @default(0)
+  pointsAgainst    Int     @default(0)
+  streak           Int     @default(0)
+  offenseModifier  Float   @default(0)
+  defenseModifier  Float   @default(0)
+  modifierWeeksLeft Int    @default(0)
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, teamId])
+}
+
+model ScheduleGame {
+  id          String     @id @default(cuid())
+  seasonId    String
+  week        Int
+  homeTeamId  String
+  awayTeamId  String
+  kickoffTime DateTime?
+  status      GameStatus @default(SCHEDULED)
+  isPlayoff   Boolean    @default(false)
+  playoffRound String?
+
+  season     Season      @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  homeTeam   Team        @relation("HomeTeam", fields: [homeTeamId], references: [id])
+  awayTeam   Team        @relation("AwayTeam", fields: [awayTeamId], references: [id])
+  result     GameResult?
+  bets       Bet[]
+}
+
+enum GameStatus {
+  SCHEDULED
+  IN_PROGRESS
+  FINAL
+}
+
+model GameResult {
+  id                String  @id @default(cuid())
+  gameId            String  @unique
+  homeScore         Int
+  awayScore         Int
+  winnerTeamId      String?
+  simulatedStatsJson String? @db.Text
+  recapText         String? @db.Text
+  highlightsJson    String? @db.Text
+  keyEvents         String? @db.Text
+
+  game     ScheduleGame @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  winner   Team?        @relation("WinnerTeam", fields: [winnerTeamId], references: [id])
+}
+
+model Bet {
+  id        String    @id @default(cuid())
+  seasonId  String
+  userId    String
+  gameId    String?
+  type      BetType
+  market    String
+  odds      Float
+  stake     Int
+  result    BetResult @default(PENDING)
+  payout    Int       @default(0)
+  createdAt DateTime  @default(now())
+  settledAt DateTime?
+
+  season Season        @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game   ScheduleGame? @relation(fields: [gameId], references: [id])
+}
+
+enum BetType {
+  MONEYLINE
+  SPREAD
+  OVER_UNDER
+  TEAM_TOTAL
+  FIRST_TO_10
+}
+
+enum BetResult {
+  PENDING
+  WON
+  LOST
+  PUSH
+  CANCELLED
+}
+
+model LeaderboardSnapshot {
+  id           String @id @default(cuid())
+  seasonId     String
+  week         Int
+  rankingsJson String @db.Text
+  createdAt    DateTime @default(now())
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, week])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  seasonId  String?
+  text      String
+  read      Boolean  @default(false)
+  type      String   @default("INFO")
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Invite {
+  id        String       @id @default(cuid())
+  seasonId  String
+  email     String?
+  status    InviteStatus @default(PENDING)
+  shareLink String?
+  createdAt DateTime     @default(now())
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  seasonId  String
+  userId    String
+  text      String   @db.Text
+  reported  Boolean  @default(false)
+  muted     Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserAchievement {
+  id        String   @id @default(cuid())
+  userId    String
+  badge     String
+  seasonId  String?
+  unlockedAt DateTime @default(now())
+  metadata  String?  @db.Text
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badge, seasonId])
+}
+
+model TimelineEvent {
+  id        String   @id @default(cuid())
+  seasonId  String
+  week      Int
+  type      String
+  title     String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  details   String?  @db.Text
+  createdAt DateTime @default(now())
+}
